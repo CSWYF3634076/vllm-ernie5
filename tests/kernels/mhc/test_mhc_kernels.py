@@ -10,8 +10,11 @@ import torch.nn.functional as F
 import vllm.model_executor.kernels.mhc  # noqa: F401
 import vllm.model_executor.layers.mhc as mhc_layers
 from vllm.model_executor.kernels.mhc.tilelang import (
+    mhc_fused_post_pre_tilelang,
     mhc_post_tilelang,
+    mhc_pre_broadcast_tilelang,
     mhc_pre_delayed_tilelang,
+    mhc_pre_tilelang,
 )
 from vllm.model_executor.kernels.mhc.tilelang_kernels import (
     _HC_PRENORM_GEMM_TILELANG_KERNEL,
@@ -20,6 +23,7 @@ from vllm.model_executor.kernels.mhc.tilelang_kernels import (
 from vllm.model_executor.kernels.mhc.torch import (
     mhc_post_torch,
     mhc_pre_delayed_torch,
+    mhc_pre_torch,
 )
 from vllm.model_executor.kernels.mhc.triton import hc_collapse_triton
 from vllm.model_executor.layers.mhc import (
@@ -1156,6 +1160,64 @@ def test_mhc_fused_post_pre(num_tokens, hidden_size, hc_mult):
     torch.testing.assert_close(post_mix, post_mix_ref, atol=1e-2, rtol=1e-2)
     torch.testing.assert_close(res_mix, res_mix_ref, atol=1e-2, rtol=1e-2)
     torch.testing.assert_close(x, layer_input_ref, atol=1e-2, rtol=1e-2)
+
+
+@pytest.mark.skipif(
+    not HAS_TILELANG_MHC,
+    reason="TileLang MHC support required",
+)
+@pytest.mark.parametrize("num_tokens", [1, 8, 128])
+@pytest.mark.parametrize("entry", ["pre", "broadcast", "fused"])
+def test_mhc_pre_rms_eps_outside_sqrt(num_tokens, entry):
+    """ERNIE's mHC uses ``1 / (sqrt(mean) + eps)``; a large eps separates it
+    from the default ``rsqrt(mean + eps)``."""
+    torch.set_default_device(DEVICE)
+    set_random_seed(0)
+    hidden_size, hc_mult = 4096, 4
+    hc_mult3 = 2 * hc_mult + hc_mult * hc_mult
+    fn = torch.randn((hc_mult3, hc_mult * hidden_size), dtype=torch.float) * 1e-2
+    hc_scale = torch.ones((3,), dtype=torch.float)
+    hc_base = torch.randn((hc_mult3,), dtype=torch.float) * 0.1
+    weight = torch.randn(hidden_size, dtype=torch.bfloat16)
+    rms_eps, eps, repeat, post_alpha = 0.5, 1e-6, 20, 2.0
+    args = (fn, hc_scale, hc_base, rms_eps, eps, eps, post_alpha, repeat)
+    norm_kwargs = dict(norm_weight=weight, norm_eps=eps)
+
+    x = torch.randn((num_tokens, hidden_size), dtype=torch.bfloat16)
+    if entry == "broadcast":
+        residual = x.unsqueeze(1).expand(-1, hc_mult, -1).contiguous()
+        fn_broadcast = fn.view(hc_mult3, hc_mult, hidden_size).sum(dim=1)
+        out = mhc_pre_broadcast_tilelang(
+            x,
+            *args,
+            **norm_kwargs,
+            fn_broadcast=fn_broadcast,
+            rms_eps_outside_sqrt=True,
+        )[1:]
+    elif entry == "pre":
+        residual = torch.randn((num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16)
+        out = mhc_pre_tilelang(
+            residual, *args, **norm_kwargs, rms_eps_outside_sqrt=True
+        )
+    else:
+        prev = torch.randn((num_tokens, hc_mult, hidden_size), dtype=torch.bfloat16)
+        post = torch.rand((num_tokens, hc_mult, 1), dtype=torch.float32)
+        comb = torch.rand((num_tokens, hc_mult, hc_mult), dtype=torch.float32)
+        residual = mhc_post_torch(x, prev, post, comb)
+        res, *out = mhc_fused_post_pre_tilelang(
+            x, prev, post, comb, *args, **norm_kwargs, rms_eps_outside_sqrt=True
+        )
+        torch.testing.assert_close(res, residual, atol=1e-2, rtol=1e-2)
+
+    post_ref, comb_ref, layer_input_ref = mhc_pre_torch(
+        residual, *args, rms_eps_outside_sqrt=True
+    )
+    layer_input_ref = F.rms_norm(layer_input_ref, (hidden_size,), weight, eps)
+    rsqrt_post_ref = mhc_pre_torch(residual, *args)[0]
+    assert (rsqrt_post_ref - post_ref).abs().max() > 5e-2
+    torch.testing.assert_close(out[0], post_ref, atol=5e-3, rtol=0)
+    torch.testing.assert_close(out[1], comb_ref, atol=5e-3, rtol=0)
+    torch.testing.assert_close(out[2], layer_input_ref, atol=5e-2, rtol=1e-2)
 
 
 def _rocm_mhc_inputs(num_tokens=2, hidden_size=256, hc_mult=4):

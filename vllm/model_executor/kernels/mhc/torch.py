@@ -56,6 +56,7 @@ def mhc_pre_torch(
     hc_post_mult_value: float,
     sinkhorn_repeat: int,
     n_splits: int = 1,
+    rms_eps_outside_sqrt: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Forward pass for mHC pre block.
 
@@ -70,6 +71,8 @@ def mhc_pre_torch(
         hc_post_mult_value: post-mix multiplier value
         sinkhorn_repeat: number of sinkhorn iterations
         n_splits: split-k factor;
+        rms_eps_outside_sqrt: compute the RMS factor as
+            ``1 / (sqrt(mean) + rms_eps)`` instead of ``rsqrt(mean + rms_eps)``
 
     Returns:
         post_mix: shape (..., hc_mult), dtype torch.float32
@@ -103,7 +106,11 @@ def mhc_pre_torch(
     x = residual_flat.view(num_tokens, hc_mult * hidden_size).to(torch.float32)
     mixes = torch.matmul(x, fn_flat.t())
     sqrsum = x.square().sum(dim=-1, keepdim=True)
-    mixes = mixes * torch.rsqrt(sqrsum / (hc_mult * hidden_size) + rms_eps)
+    mean_sq = sqrsum / (hc_mult * hidden_size)
+    if rms_eps_outside_sqrt:
+        mixes = mixes / (torch.sqrt(mean_sq) + rms_eps)
+    else:
+        mixes = mixes * torch.rsqrt(mean_sq + rms_eps)
 
     pre_logits = mixes[:, :hc_mult] * hc_scale[0] + hc_base[:hc_mult]
     pre_mix = torch.sigmoid(pre_logits) + hc_pre_eps

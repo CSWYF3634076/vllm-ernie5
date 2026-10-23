@@ -61,6 +61,7 @@ MTPModelTypes = Literal[
     "step5_mtp",
     "hy_v3_mtp",
     "hy_v4_mtp",
+    "ernie5_5_moe_mtp",
     "gemma4_mtp",
     "inkling_mtp",
     "glm5_next_mtp",
@@ -1055,6 +1056,16 @@ class SpeculativeConfig:
                 {"n_predict": n_predict, "architectures": ["HYV4MTPModel"]}
             )
 
+        if (
+            hf_config.model_type == "ernie5_5_moe"
+            and initial_architecture != "Ernie5_5_MoeDSparkDraftModel"
+        ):
+            hf_config.model_type = "ernie5_5_moe_mtp"
+            n_predict = getattr(hf_config, "num_nextn_predict_layers", None)
+            hf_config.update(
+                {"n_predict": n_predict, "architectures": ["Ernie5_5MoeMTPModel"]}
+            )
+
         if hf_config.model_type in ("inkling_mm_model", "inkling_model"):
             mtp_config = getattr(hf_config, "mtp_config", None) or {}
             hf_config = getattr(hf_config, "text_config", hf_config)
@@ -1488,6 +1499,8 @@ class SpeculativeConfig:
                     not in self.draft_model_config.architectures
                     and "Gemma4DSparkModel" not in self.draft_model_config.architectures
                     and "K3DSparkModel" not in self.draft_model_config.architectures
+                    and "Ernie5_5_MoeDSparkDraftModel"
+                    not in self.draft_model_config.architectures
                 ):
                     # DeepSeek-V4(.1) DSpark reuses the full target config
                     # and its weights ship in the target checkpoint.
