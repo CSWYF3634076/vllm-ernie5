@@ -162,6 +162,7 @@ def mhc_pre_big_fuse_tilelang(
     save_pre_mix: bool = False,
     rms_numel: int = 0,
     write_aux: bool = False,
+    rms_eps_outside_sqrt: bool = False,
 ):
     """Fuse coefficient generation and residual collapse after the projection.
 
@@ -199,7 +200,10 @@ def mhc_pre_big_fuse_tilelang(
         rms[0] = 0
         for i_split in T.serial(n_splits):
             rms[0] += gemm_out_sqrsum[i_split, i]
-        rms[0] = T.rsqrt(rms[0] / rms_numel + rms_eps)
+        if rms_eps_outside_sqrt:
+            rms[0] = 1.0 / (T.sqrt(rms[0] / rms_numel) + rms_eps)
+        else:
+            rms[0] = T.rsqrt(rms[0] / rms_numel + rms_eps)
         for j in T.Parallel(hc_mult3):
             mixes[j] = 0
             for i_split in T.serial(n_splits):
@@ -344,6 +348,7 @@ def mhc_pre_big_fuse_with_norm_tilelang(
     rms_numel: int = 0,
     split_mode: str = "fused",
     write_aux: bool = False,
+    rms_eps_outside_sqrt: bool = False,
 ):
     # Split modes require shifted mHC: input collapse uses a carried pre-mix.
     assert split_mode in ("fused", "stats", "input")
@@ -382,7 +387,10 @@ def mhc_pre_big_fuse_with_norm_tilelang(
 
             for i_split in T.serial(n_splits):
                 rms[0] += gemm_out_sqrsum[i_split, i]
-            rms[0] = T.rsqrt(rms[0] / rms_numel + rms_eps)
+            if rms_eps_outside_sqrt:
+                rms[0] = 1.0 / (T.sqrt(rms[0] / rms_numel) + rms_eps)
+            else:
+                rms[0] = T.rsqrt(rms[0] / rms_numel + rms_eps)
             for j in T.Parallel(hc_mult3):
                 mixes[j] = 0
                 for i_split in T.serial(n_splits):
@@ -549,6 +557,7 @@ def mhc_pre_big_fuse_broadcast_with_norm_tilelang(
     n_splits: int = 1,
     hc_mult: int = 4,
     gemm_last_dim: int = -1,
+    rms_eps_outside_sqrt: bool = False,
 ):
     num_tokens = T.dynamic("num_tokens")
     hc_mult3 = hc_mult * (2 + hc_mult)
@@ -579,7 +588,10 @@ def mhc_pre_big_fuse_broadcast_with_norm_tilelang(
         for i_split in T.serial(n_splits):
             rms[0] += gemm_out_sqrsum[i_split, i]
         # rms scale
-        rms[0] = T.rsqrt(rms[0] / hidden_size + rms_eps)
+        if rms_eps_outside_sqrt:
+            rms[0] = 1.0 / (T.sqrt(rms[0] / hidden_size) + rms_eps)
+        else:
+            rms[0] = T.rsqrt(rms[0] / hidden_size + rms_eps)
         for j in T.Parallel(hc_mult3):
             mixes[j] = 0
             for i_split in T.serial(n_splits):
@@ -1302,6 +1314,7 @@ class MhcPreBigFuseTileLangKernel(
         hc_post_mult_value: float
         sinkhorn_repeat: int
         norm_eps: float
+        rms_eps_outside_sqrt: bool = False
 
     @staticmethod
     def kernel(compile_key: CompileKey) -> Any:
@@ -1429,6 +1442,7 @@ class MhcPreBigFuseTileLangKernel(
         broadcast_norm_eps: float | tuple[float, ...] | None = None,
         include_pre_gemm_splits: bool = False,
         include_broadcast_splits: bool = False,
+        rms_eps_outside_sqrt: bool = False,
     ) -> list[CompileKey]:
         max_tokens = vllm_config.scheduler_config.max_num_batched_tokens
         if max_tokens <= 0:
@@ -1480,6 +1494,7 @@ class MhcPreBigFuseTileLangKernel(
             broadcast_norm_eps=broadcast_norm_eps
             if broadcast_norm_eps is not None
             else norm_eps,
+            rms_eps_outside_sqrt=rms_eps_outside_sqrt,
             _when=lambda *, use_fused_tilelang, num_tokens: (
                 not use_fused_tilelang or num_tokens <= 16
             ),
@@ -1541,6 +1556,7 @@ class MhcPreBigFuseTileLangKernel(
             residual_out=residual_out,
             norm_weight=norm_weight,
             norm_eps=compile_key.norm_eps,
+            rms_eps_outside_sqrt=compile_key.rms_eps_outside_sqrt,
         )
 
     @kernel_launcher
@@ -1563,6 +1579,7 @@ class MhcPreBigFuseTileLangKernel(
         residual_out: Any | None = None,
         norm_weight: Any | None = None,
         norm_eps: float = 0.0,
+        rms_eps_outside_sqrt: bool = False,
     ) -> TileLangLaunchSpec:
         is_broadcast = residual_out is not None
         use_norm_weight = norm_weight is not None
@@ -1587,6 +1604,7 @@ class MhcPreBigFuseTileLangKernel(
             sinkhorn_repeat=sinkhorn_repeat,
             norm_eps=norm_eps,
             broadcast_norm_eps=norm_eps,
+            rms_eps_outside_sqrt=rms_eps_outside_sqrt,
         )
         return (
             (compile_key,),
@@ -1603,6 +1621,9 @@ class MhcPreBigFuseTileLangKernel(
                 layer_input=layer_input,
                 norm_weight=norm_weight,
             ),
+            {"rms_eps_outside_sqrt": True}
+            if compile_key.rms_eps_outside_sqrt
+            else None,
         )
 
 

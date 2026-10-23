@@ -265,6 +265,10 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
     "DeepseekV4ForCausalLM": _HfExamplesInfo(
         "deepseek-ai/DeepSeek-V4-Flash", is_available_online=False
     ),
+    # Internal checkpoint, not publicly available yet.
+    "Ernie5_5_MoeForCausalLM": _HfExamplesInfo(
+        "baidu/ERNIE-5-Lite", is_available_online=False
+    ),
     "Ernie4_5ForCausalLM": _HfExamplesInfo("baidu/ERNIE-4.5-0.3B-PT"),
     "Ernie4_5_MoeForCausalLM": _HfExamplesInfo("baidu/ERNIE-4.5-21B-A3B-PT"),
     "ExaoneForCausalLM": _HfExamplesInfo(
@@ -1738,6 +1742,17 @@ _SPECULATIVE_DECODING_EXAMPLE_MODELS = {
         "google/gemma-4-E4B-it",
         speculative_model="google/gemma-4-E4B-it-assistant",
         trust_remote_code=True,
+    ),
+    "Ernie5_5_MoeDSparkDraftModel": _HfExamplesInfo(
+        "baidu/ERNIE-5-Lite",
+        speculative_model="baidu/ERNIE-5-Lite-DSpark",
+        use_original_num_layers=True,  # DSpark has >1 draft block
+        is_available_online=False,
+    ),
+    "Ernie5_5MoeMTPModel": _HfExamplesInfo(
+        "baidu/ERNIE-5-Lite",
+        speculative_model="baidu/ERNIE-5-Lite",
+        is_available_online=False,
     ),
     "ErnieMTPModel": _HfExamplesInfo(
         "baidu/ERNIE-4.5-21B-A3B-PT",

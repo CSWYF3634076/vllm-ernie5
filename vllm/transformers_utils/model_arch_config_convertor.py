@@ -317,6 +317,8 @@ class ModelArchConfigConvertorBase:
             "bailing_hybrid_v3_mtp",
             "hy_v4",
             "hy_v4_mtp",
+            "ernie5_5_moe",
+            "ernie5_5_moe_mtp",
         ):
             # check is deepseek_v4 model
             if get_compress_ratios(self.hf_text_config):
@@ -835,6 +837,7 @@ MODEL_ARCH_CONFIG_CONVERTORS = {
     "bailing_hybrid_mtp": BailingHybridMTPModelArchConfigConvertor,
     "cohere_asr": CohereAsrModelArchConfigConvertor,
     "dbrx": DbrxModelArchConfigConvertor,
+    "ernie5_5_moe_mtp": DeepSeekMTPModelArchConfigConvertor,
     "deepseek_mtp": DeepSeekMTPModelArchConfigConvertor,
     "deepseek_v4": DeepseekV4ModelArchConfigConvertor,
     "diffusion_gemma": Gemma4ModelArchConfigConvertor,
